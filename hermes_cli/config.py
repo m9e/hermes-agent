@@ -2626,6 +2626,9 @@ def _normalize_custom_provider_entry(
         "defaultModel": "default_model",
         "contextLength": "context_length",
         "rateLimitDelay": "rate_limit_delay",
+        "sslVerify": "verify_ssl",
+        "verifySsl": "verify_ssl",
+        "ssl_verify": "verify_ssl",
     }
     # api_key_env is a documented snake_case alias for key_env (see
     # website/docs/guides/azure-foundry.md).  Normalize it up front so the
@@ -2636,7 +2639,7 @@ def _normalize_custom_provider_entry(
         "name", "api", "url", "base_url", "api_key", "key_env", "api_key_env",
         "api_mode", "transport", "model", "default_model", "models",
         "context_length", "rate_limit_delay",
-        "request_timeout_seconds", "stale_timeout_seconds",
+        "request_timeout_seconds", "stale_timeout_seconds", "verify_ssl",
     }
     for camel, snake in _CAMEL_ALIASES.items():
         if camel in entry and snake not in entry:
@@ -2726,6 +2729,15 @@ def _normalize_custom_provider_entry(
     rate_limit_delay = entry.get("rate_limit_delay")
     if isinstance(rate_limit_delay, (int, float)) and rate_limit_delay >= 0:
         normalized["rate_limit_delay"] = rate_limit_delay
+
+    verify_ssl = entry.get("verify_ssl")
+    parsed_verify_ssl = None
+    if isinstance(verify_ssl, bool):
+        parsed_verify_ssl = verify_ssl
+    elif isinstance(verify_ssl, str) and verify_ssl.strip():
+        parsed_verify_ssl = verify_ssl.strip().lower() not in {"0", "false", "no", "off"}
+    if parsed_verify_ssl is not None:
+        normalized["verify_ssl"] = parsed_verify_ssl
 
     return normalized
 
@@ -2887,7 +2899,7 @@ _KNOWN_ROOT_KEYS = {
 # Valid fields inside a custom_providers list entry
 _VALID_CUSTOM_PROVIDER_FIELDS = {
     "name", "base_url", "api_key", "api_mode", "model", "models",
-    "context_length", "rate_limit_delay",
+    "context_length", "rate_limit_delay", "verify_ssl",
     # key_env is read at runtime by runtime_provider.py and auxiliary_client.py
     # — include it here so the set accurately describes the supported schema.
     "key_env",
