@@ -100,6 +100,74 @@ class _OpenAIProxy:
 
 OpenAI = _OpenAIProxy()
 
+
+# kbox patch: honor verify_ssl=false for custom OpenAI-compatible providers.
+_KBOX_SSL_FALSE_VALUES = {"0", "false", "no", "off"}
+
+
+def _kbox_parse_ssl_verify(value):
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if not text:
+        return None
+    return text not in _KBOX_SSL_FALSE_VALUES
+
+
+def _kbox_base_url_variants(value):
+    raw = str(value or "").strip().rstrip("/")
+    if not raw:
+        return set()
+    variants = {raw}
+    if raw.lower().endswith("/v1"):
+        variants.add(raw[:-3].rstrip("/"))
+    else:
+        variants.add(f"{raw}/v1")
+    return variants
+
+
+def _kbox_base_urls_match(left, right):
+    return bool(_kbox_base_url_variants(left) & _kbox_base_url_variants(right))
+
+
+def _kbox_is_kamiwazaish_base_url(base_url):
+    try:
+        host = urlparse(str(base_url or "")).hostname or ""
+    except Exception:
+        host = ""
+    host = host.lower()
+    return (
+        host.endswith(".kamiwaza.ai")
+        or host.endswith(".local")
+        or host in {"localhost", "127.0.0.1", "::1"}
+        or "kamiwaza" in host
+    )
+
+
+def _kbox_httpx_verify_for_base_url(base_url=""):
+    global_verify = _kbox_parse_ssl_verify(os.getenv("HERMES_VERIFY_SSL"))
+    if global_verify is not None:
+        return global_verify
+
+    try:
+        from hermes_cli.config import get_compatible_custom_providers, load_config
+
+        for entry in get_compatible_custom_providers(load_config()):
+            if _kbox_base_urls_match(base_url, entry.get("base_url")):
+                configured = _kbox_parse_ssl_verify(entry.get("verify_ssl"))
+                if configured is not None:
+                    return configured
+    except Exception:
+        pass
+
+    kamiwaza_verify = _kbox_parse_ssl_verify(os.getenv("KAMIWAZA_VERIFY_SSL"))
+    if kamiwaza_verify is not None and _kbox_is_kamiwazaish_base_url(base_url):
+        return kamiwaza_verify
+    return True
+
+
 # Load .env from ~/.hermes/.env first, then project root as dev fallback.
 # User-managed env files should override stale shell exports on restart.
 from hermes_cli.env_loader import load_hermes_dotenv
@@ -6725,8 +6793,9 @@ class AIAgent:
             # Explicitly read proxy settings while still honoring NO_PROXY for
             # loopback / local endpoints such as a locally hosted sub2api.
             _proxy = _get_proxy_for_base_url(base_url)
+            _verify = _kbox_httpx_verify_for_base_url(base_url)
             return _httpx.Client(
-                transport=_httpx.HTTPTransport(socket_options=_sock_opts),
+                transport=_httpx.HTTPTransport(verify=_verify, socket_options=_sock_opts),
                 proxy=_proxy,
             )
         except Exception:
